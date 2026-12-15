@@ -101,15 +101,21 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
     endif()
   endif()
 
-  if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+  if(SB_CONFIG_BOOTLOADER_MCUBOOT OR SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
     set(s1_image_name mcuboot_s1_variant PARENT_SCOPE)
     set(s1_image_name mcuboot_s1_variant)
+
+    if(SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
+        set_target_properties(${DEFAULT_IMAGE} PROPERTIES IMAGE_CONF_SCRIPT
+          ${ZEPHYR_NRF_MODULE_DIR}/sysbuild/image_configurations/MAIN_MCUBOOT_PREFLASHED_image_default.cmake
+        )
+    endif()
   else()
     set(s1_image_name ${DEFAULT_IMAGE}_s1_variant PARENT_SCOPE)
     set(s1_image_name ${DEFAULT_IMAGE}_s1_variant)
   endif()
 
-  if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+  if(SB_CONFIG_BOOTLOADER_MCUBOOT OR SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
     find_program(IMGTOOL imgtool.py HINTS ${ZEPHYR_MCUBOOT_MODULE_DIR}/scripts/ NAMES imgtool NAMES_PER_DIR)
   endif()
 
@@ -154,9 +160,13 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
   set(target_variant)
   set(target_length)
 
+#  if(SB_CONFIG_BOOTLOADER_MCUBOOT OR SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
   if(SB_CONFIG_BOOTLOADER_MCUBOOT)
     math(EXPR mcuboot_total_images "${SB_CONFIG_MCUBOOT_UPDATEABLE_IMAGES} + ${SB_CONFIG_MCUBOOT_ADDITIONAL_UPDATEABLE_IMAGES}")
-    set_config_int(mcuboot CONFIG_UPDATEABLE_IMAGE_NUMBER ${mcuboot_total_images})
+
+    if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+      set_config_int(mcuboot CONFIG_UPDATEABLE_IMAGE_NUMBER ${mcuboot_total_images})
+    endif()
 
     # Assign image IDs for MCUboot images then set Kconfig in all images with the generated IDs
     set(dfu_slots_sysbuild_kconfigs SB_CONFIG_BOOTLOADER_MCUBOOT;SB_CONFIG_MCUBOOT_NETWORK_CORE_IMAGE_NUMBER_ASSIGNED;SB_CONFIG_QSPI_XIP_SPLIT_IMAGE;SB_CONFIG_SECURE_BOOT_APPCORE)
@@ -176,7 +186,12 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
       list(GET dfu_slots_cache_names ${index} current_cache_name)
       list(GET dfu_slots_output_names ${index} current_output_name)
       set(value -1)
-      set(image_list mcuboot;${updateable_images})
+
+      if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+        set(image_list mcuboot;${updateable_images})
+      else()
+        set(image_list ${updateable_images})
+      endif()
 
       if(SB_CONFIG_SECURE_BOOT_APPCORE)
         list(APPEND image_list b0)
@@ -262,12 +277,14 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
       endforeach()
     endif()
 
-    if(SB_CONFIG_BOOT_SIGNATURE_TYPE_PURE)
-      set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_TYPE_PURE y)
-    endif()
+    if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+      if(SB_CONFIG_BOOT_SIGNATURE_TYPE_PURE)
+        set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_TYPE_PURE y)
+      endif()
 
-    if(SB_CONFIG_BOOT_IMG_HASH_ALG_SHA512 AND NOT (SB_CONFIG_MCUBOOT_SIGNATURE_USING_KMU AND SB_CONFIG_BOOT_SIGNATURE_TYPE_PURE))
-      set_config_bool(mcuboot CONFIG_BOOT_IMG_HASH_ALG_SHA512 y)
+      if(SB_CONFIG_BOOT_IMG_HASH_ALG_SHA512 AND NOT (SB_CONFIG_MCUBOOT_SIGNATURE_USING_KMU AND SB_CONFIG_BOOT_SIGNATURE_TYPE_PURE))
+        set_config_bool(mcuboot CONFIG_BOOT_IMG_HASH_ALG_SHA512 y)
+      endif()
     endif()
 
     if(SB_CONFIG_SOC_NRF54H20 AND SB_CONFIG_MCUBOOT_UPDATEABLE_IMAGES GREATER 1 AND
@@ -282,9 +299,12 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
     endif()
 
     if(SB_CONFIG_MCUBOOT_MANIFEST_UPDATES)
-      set_config_bool(mcuboot CONFIG_MCUBOOT_MANIFEST_UPDATES y)
-      set_config_int(mcuboot CONFIG_MCUBOOT_MANIFEST_IMAGE_INDEX
-        ${SB_CONFIG_MCUBOOT_MANIFEST_IMAGE_INDEX})
+      if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+        set_config_bool(mcuboot CONFIG_MCUBOOT_MANIFEST_UPDATES y)
+        set_config_int(mcuboot CONFIG_MCUBOOT_MANIFEST_IMAGE_INDEX
+          ${SB_CONFIG_MCUBOOT_MANIFEST_IMAGE_INDEX}
+        )
+      endif()
 
       if("${manifest_image_target}" STREQUAL "none")
         message(FATAL_ERROR "No manifest image target, cannot append manifest to image")
@@ -370,103 +390,105 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
       endforeach()
     endif()
 
-    if(SB_CONFIG_BOOT_SIGNATURE_TYPE_NONE)
-      set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_TYPE_NONE y)
-      set_config_bool(mcuboot CONFIG_PSA_CRYPTO y)
-    endif()
-
-    if(SB_CONFIG_SOC_SERIES_NRF53 OR SB_CONFIG_SOC_SERIES_NRF91)
-      if(SB_CONFIG_BOOT_SIGNATURE_TYPE_RSA)
-        set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_TYPE_RSA y)
-        set_config_bool(mcuboot CONFIG_PSA_CRYPTO y)
-        set_config_bool(mcuboot CONFIG_PSA_CORE_LITE y)
-        set_config_bool(mcuboot CONFIG_PSA_CRYPTO_DRIVER_OBERON y)
-        set_config_bool(mcuboot CONFIG_PSA_CRYPTO_DRIVER_CC3XX n)
-        set_config_bool(mcuboot CONFIG_HW_CC3XX n)
-      endif()
-    endif()
-
-    # The NRF54LX goes with PSA crypto by default
-    if(SB_CONFIG_SOC_SERIES_NRF54L)
+    if(SB_CONFIG_BOOTLOADER_MCUBOOT)
       if(SB_CONFIG_BOOT_SIGNATURE_TYPE_NONE)
+        set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_TYPE_NONE y)
         set_config_bool(mcuboot CONFIG_PSA_CRYPTO y)
-      elseif(SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519)
-        set_config_bool(mcuboot CONFIG_PSA_CRYPTO y)
+      endif()
 
-        # We are sure that ED25519 signature on MCUboot does not need these
-        set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_AEAD_DRIVER n)
-        set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_PAKE_DRIVER n)
-        if(SB_CONFIG_BOOT_ENCRYPTION)
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_CIPHER_DRIVER y)
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_MAC_DRIVER y)
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_KEY_AGREEMENT_DRIVER y)
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_KEY_DERIVATION_DRIVER y)
-        else()
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_CIPHER_DRIVER n)
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_MAC_DRIVER n)
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_KEY_AGREEMENT_DRIVER n)
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_KEY_DERIVATION_DRIVER n)
+      if(SB_CONFIG_SOC_SERIES_NRF53 OR SB_CONFIG_SOC_SERIES_NRF91)
+        if(SB_CONFIG_BOOT_SIGNATURE_TYPE_RSA)
+          set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_TYPE_RSA y)
+          set_config_bool(mcuboot CONFIG_PSA_CRYPTO y)
+          set_config_bool(mcuboot CONFIG_PSA_CORE_LITE y)
+          set_config_bool(mcuboot CONFIG_PSA_CRYPTO_DRIVER_OBERON y)
+          set_config_bool(mcuboot CONFIG_PSA_CRYPTO_DRIVER_CC3XX n)
+          set_config_bool(mcuboot CONFIG_HW_CC3XX n)
         endif()
+      endif()
 
-        if(SB_CONFIG_MCUBOOT_SIGNATURE_USING_KMU)
-          set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_USING_KMU y)
+      # The NRF54LX goes with PSA crypto by default
+      if(SB_CONFIG_SOC_SERIES_NRF54L)
+        if(SB_CONFIG_BOOT_SIGNATURE_TYPE_NONE)
+          set_config_bool(mcuboot CONFIG_PSA_CRYPTO y)
+        elseif(SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519)
+          set_config_bool(mcuboot CONFIG_PSA_CRYPTO y)
 
-          if(SB_CONFIG_MCUBOOT_SIGNATURE_KMU_UROT_MAPPING)
-            set_config_bool(mcuboot CONFIG_NCS_BOOT_SIGNATURE_KMU_UROT_MAPPING y)
+          # We are sure that ED25519 signature on MCUboot does not need these
+          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_AEAD_DRIVER n)
+          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_PAKE_DRIVER n)
+          if(SB_CONFIG_BOOT_ENCRYPTION)
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_CIPHER_DRIVER y)
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_MAC_DRIVER y)
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_KEY_AGREEMENT_DRIVER y)
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_KEY_DERIVATION_DRIVER y)
           else()
-            set_config_bool(mcuboot CONFIG_NCS_BOOT_SIGNATURE_KMU_UROT_MAPPING n)
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_CIPHER_DRIVER n)
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_MAC_DRIVER n)
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_KEY_AGREEMENT_DRIVER n)
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_KEY_DERIVATION_DRIVER n)
           endif()
-        else()
+
+          if(SB_CONFIG_MCUBOOT_SIGNATURE_USING_KMU)
+            set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_USING_KMU y)
+
+            if(SB_CONFIG_MCUBOOT_SIGNATURE_KMU_UROT_MAPPING)
+              set_config_bool(mcuboot CONFIG_NCS_BOOT_SIGNATURE_KMU_UROT_MAPPING y)
+            else()
+              set_config_bool(mcuboot CONFIG_NCS_BOOT_SIGNATURE_KMU_UROT_MAPPING n)
+            endif()
+          else()
+            set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_USING_KMU n)
+          endif()
+
+          # MCUboot uses hash function to identify key internally when KMU is disabled.
+          # Don't use Cracen hash driver on nrf54ls05 as this SoC uses Cracen only for TRNG.
+          if((SB_CONFIG_MCUBOOT_SIGNATURE_USING_KMU AND SB_CONFIG_BOOT_SIGNATURE_TYPE_PURE) OR SB_CONFIG_SOC_NRF54LS05A OR SB_CONFIG_SOC_NRF54LS05B)
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_HASH_DRIVER n)
+          else()
+            set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_HASH_DRIVER y)
+          endif()
+        elseif(SB_CONFIG_BOOT_SIGNATURE_TYPE_RSA)
+          set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_TYPE_RSA y)
+          set_config_bool(mcuboot CONFIG_PSA_CRYPTO y)
+          set_config_bool(mcuboot CONFIG_PSA_CORE_LITE y)
           set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_USING_KMU n)
         endif()
+      endif()
 
-        # MCUboot uses hash function to identify key internally when KMU is disabled.
-        # Don't use Cracen hash driver on nrf54ls05 as this SoC uses Cracen only for TRNG.
-        if((SB_CONFIG_MCUBOOT_SIGNATURE_USING_KMU AND SB_CONFIG_BOOT_SIGNATURE_TYPE_PURE) OR SB_CONFIG_SOC_NRF54LS05A OR SB_CONFIG_SOC_NRF54LS05B)
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_HASH_DRIVER n)
+      if(SB_CONFIG_SOC_SERIES_NRF54H OR SB_CONFIG_SOC_SERIES_NRF92)
+        if(SB_CONFIG_MCUBOOT_SIGNATURE_USING_ITS)
+          set_config_bool(mcuboot CONFIG_NCS_BOOT_SIGNATURE_USING_ITS y)
         else()
-          set_config_bool(mcuboot CONFIG_PSA_USE_CRACEN_HASH_DRIVER y)
+          set_config_bool(mcuboot CONFIG_NCS_BOOT_SIGNATURE_USING_ITS n)
         endif()
-      elseif(SB_CONFIG_BOOT_SIGNATURE_TYPE_RSA)
-        set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_TYPE_RSA y)
-        set_config_bool(mcuboot CONFIG_PSA_CRYPTO y)
-        set_config_bool(mcuboot CONFIG_PSA_CORE_LITE y)
-        set_config_bool(mcuboot CONFIG_BOOT_SIGNATURE_USING_KMU n)
       endif()
-    endif()
 
-    if(SB_CONFIG_SOC_SERIES_NRF54H OR SB_CONFIG_SOC_SERIES_NRF92)
-      if(SB_CONFIG_MCUBOOT_SIGNATURE_USING_ITS)
-        set_config_bool(mcuboot CONFIG_NCS_BOOT_SIGNATURE_USING_ITS y)
-      else()
-        set_config_bool(mcuboot CONFIG_NCS_BOOT_SIGNATURE_USING_ITS n)
+      if(SB_CONFIG_SOC_SERIES_NRF54H OR SB_CONFIG_SOC_SERIES_NRF92)
+        if(SB_CONFIG_NCS_MCUBOOT_LOAD_PERIPHCONF)
+          set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_LOAD_PERIPHCONF y)
+          set_config_bool(mcuboot CONFIG_NRF_PERIPHCONF_GENERATE_ENTRIES_LOCK n)
+        else()
+          set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_LOAD_PERIPHCONF n)
+          set_config_bool(mcuboot CONFIG_NRF_PERIPHCONF_GENERATE_ENTRIES_LOCK y)
+        endif()
       endif()
-    endif()
 
-    if(SB_CONFIG_SOC_SERIES_NRF54H OR SB_CONFIG_SOC_SERIES_NRF92)
-      if(SB_CONFIG_NCS_MCUBOOT_LOAD_PERIPHCONF)
-        set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_LOAD_PERIPHCONF y)
-        set_config_bool(mcuboot CONFIG_NRF_PERIPHCONF_GENERATE_ENTRIES_LOCK n)
-      else()
-        set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_LOAD_PERIPHCONF n)
-        set_config_bool(mcuboot CONFIG_NRF_PERIPHCONF_GENERATE_ENTRIES_LOCK y)
-      endif()
-    endif()
+      # A v1 board doesn't define board qualifiers, thus below test will just test the pure board
+      # name for a v1 board. A v2 board will match against the board qualifier.
+      if("${BOARD}${BOARD_QUALIFIERS}" MATCHES "(_|/)ns$")
+        # Configure MCUboot before application so that TF-M can read MCUboot configuration
+        sysbuild_add_dependencies(CONFIGURE ${DEFAULT_IMAGE} mcuboot)
 
-    # A v1 board doesn't define board qualifiers, thus below test will just test the pure board
-    # name for a v1 board. A v2 board will match against the board qualifier.
-    if("${BOARD}${BOARD_QUALIFIERS}" MATCHES "(_|/)ns$")
-      # Configure MCUboot before application so that TF-M can read MCUboot configuration
-      sysbuild_add_dependencies(CONFIGURE ${DEFAULT_IMAGE} mcuboot)
-
-      # Configure MCUBoot to be able to boot TFM
-      add_overlay_config(
-        mcuboot
-        ${ZEPHYR_NRF_MODULE_DIR}/modules/mcuboot/tfm.conf
+        # Configure MCUBoot to be able to boot TFM
+        add_overlay_config(
+          mcuboot
+          ${ZEPHYR_NRF_MODULE_DIR}/modules/mcuboot/tfm.conf
         )
 
-      # Add fault injection protection to MCUBOOT
-      set_config_bool(mcuboot CONFIG_BOOT_FIH_PROFILE_DEFAULT_LOW y)
+        # Add fault injection protection to MCUBOOT
+        set_config_bool(mcuboot CONFIG_BOOT_FIH_PROFILE_DEFAULT_LOW y)
+      endif()
     endif()
 
     # Do not use the upstream mcuboot.cmake on new platforms. TF-M NS builds require signing
@@ -479,10 +501,12 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
        SB_CONFIG_SOC_SERIES_NRF91 OR SB_CONFIG_BOARD_IS_NON_SECURE OR SB_CONFIG_SOC_SERIES_NRF71 OR
        SB_CONFIG_SOC_SERIES_NRF92
     )
-      if(SB_CONFIG_BOARD_IS_NON_SECURE)
-        set_config_bool(mcuboot CONFIG_BASE_BOARD_IS_NON_SECURE y)
-      else()
-        set_config_bool(mcuboot CONFIG_BASE_BOARD_IS_NON_SECURE n)
+      if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+        if(SB_CONFIG_BOARD_IS_NON_SECURE)
+          set_config_bool(mcuboot CONFIG_BASE_BOARD_IS_NON_SECURE y)
+        else()
+          set_config_bool(mcuboot CONFIG_BASE_BOARD_IS_NON_SECURE n)
+        endif()
       endif()
 
       # Use NCS signing script with support for PM or direct XIP (NCS specific features)
@@ -495,9 +519,12 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
 
         # Flash drivers are mandatory with QSPI XIP split image support
         set_config_bool(${DEFAULT_IMAGE} CONFIG_FLASH y)
-        set_config_bool(mcuboot CONFIG_FLASH y)
-        set_config_bool(mcuboot CONFIG_MULTITHREADING y)
-        set_config_bool(mcuboot CONFIG_MCUBOOT_VERIFY_IMG_ADDRESS n)
+
+        if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+          set_config_bool(mcuboot CONFIG_FLASH y)
+          set_config_bool(mcuboot CONFIG_MULTITHREADING y)
+          set_config_bool(mcuboot CONFIG_MCUBOOT_VERIFY_IMG_ADDRESS n)
+        endif()
 
         # Set options on default image to allow QSPI XIP execution
         set_config_bool(${DEFAULT_IMAGE} CONFIG_XIP y)
@@ -517,8 +544,11 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
         # driver for the default image and MCUboot
         set_config_bool(${DEFAULT_IMAGE} CONFIG_NORDIC_QSPI_NOR y)
         set_config_bool(${DEFAULT_IMAGE} CONFIG_NORDIC_QSPI_NOR_XIP y)
-        set_config_bool(mcuboot CONFIG_NORDIC_QSPI_NOR y)
-        set_config_bool(mcuboot CONFIG_NORDIC_QSPI_NOR_XIP y)
+
+        if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+          set_config_bool(mcuboot CONFIG_NORDIC_QSPI_NOR y)
+          set_config_bool(mcuboot CONFIG_NORDIC_QSPI_NOR_XIP y)
+        endif()
       else()
         foreach(image ${updateable_images})
           set(${image}_SIGNING_SCRIPT "${ZEPHYR_NRF_MODULE_DIR}/cmake/sysbuild/image_signing.cmake" CACHE INTERNAL "MCUboot signing script" FORCE)
@@ -533,46 +563,48 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
         endif()
       endif()
 
-      if(SB_CONFIG_SECURE_BOOT_APPCORE)
-        # Get the s0/s1 MCUboot update package version and split it up into the fields so it can
-        # be supplied to the MCUboot image
-        string(REPLACE "." ";" s0_s1_package_version ${SB_CONFIG_SECURE_BOOT_MCUBOOT_VERSION})
-        string(REPLACE "+" ";" s0_s1_package_version "${s0_s1_package_version}")
+      if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+        if(SB_CONFIG_SECURE_BOOT_APPCORE)
+          # Get the s0/s1 MCUboot update package version and split it up into the fields so it can
+          # be supplied to the MCUboot image
+          string(REPLACE "." ";" s0_s1_package_version ${SB_CONFIG_SECURE_BOOT_MCUBOOT_VERSION})
+          string(REPLACE "+" ";" s0_s1_package_version "${s0_s1_package_version}")
 
-        list(GET s0_s1_package_version 0 s0_s1_package_version_major)
-        list(GET s0_s1_package_version 1 s0_s1_package_version_minor)
-        list(GET s0_s1_package_version 2 s0_s1_package_version_revision)
-        list(GET s0_s1_package_version 3 s0_s1_package_version_build_number)
+          list(GET s0_s1_package_version 0 s0_s1_package_version_major)
+          list(GET s0_s1_package_version 1 s0_s1_package_version_minor)
+          list(GET s0_s1_package_version 2 s0_s1_package_version_revision)
+          list(GET s0_s1_package_version 3 s0_s1_package_version_build_number)
 
-        set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_MAJOR ${s0_s1_package_version_major})
-        set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_MINOR ${s0_s1_package_version_minor})
-        set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_REVISION ${s0_s1_package_version_revision})
-        set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_BUILD_NUMBER ${s0_s1_package_version_build_number})
+          set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_MAJOR ${s0_s1_package_version_major})
+          set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_MINOR ${s0_s1_package_version_minor})
+          set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_REVISION ${s0_s1_package_version_revision})
+          set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_BUILD_NUMBER ${s0_s1_package_version_build_number})
 
-        set(s0_s1_package_version)
-        set(s0_s1_package_version_major)
-        set(s0_s1_package_version_minor)
-        set(s0_s1_package_version_revision)
-        set(s0_s1_package_version_build_number)
-      else()
-        set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_MAJOR -1)
-        set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_MINOR -1)
-        set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_REVISION -1)
-        set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_BUILD_NUMBER -1)
+          set(s0_s1_package_version)
+          set(s0_s1_package_version_major)
+          set(s0_s1_package_version_minor)
+          set(s0_s1_package_version_revision)
+          set(s0_s1_package_version_build_number)
+        elseif(SB_CONFIG_BOOTLOADER_MCUBOOT)
+          set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_MAJOR -1)
+          set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_MINOR -1)
+          set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_REVISION -1)
+          set_config_int(mcuboot CONFIG_MCUBOOT_MCUBOOT_S0_S1_VERSION_BUILD_NUMBER -1)
+        endif()
+
+        if(SB_CONFIG_MCUBOOT_HARDWARE_DOWNGRADE_PREVENTION)
+          set_config_bool(mcuboot CONFIG_MCUBOOT_HW_DOWNGRADE_PREVENTION y)
+
+          # nRF54H20 uses SDFW-based counters.
+          # There is no need for a dedicated secure boot storage implementation.
+          if(NOT SB_CONFIG_SOC_SERIES_NRF54H)
+            set_config_bool(mcuboot CONFIG_SECURE_BOOT_STORAGE y)
+            set_config_bool(mcuboot CONFIG_SECURE_BOOT_CRYPTO y)
+          endif()
+        else()
+          set_config_bool(mcuboot CONFIG_MCUBOOT_HW_DOWNGRADE_PREVENTION n)
+        endif()
       endif()
-    endif()
-
-    if(SB_CONFIG_MCUBOOT_HARDWARE_DOWNGRADE_PREVENTION)
-      set_config_bool(mcuboot CONFIG_MCUBOOT_HW_DOWNGRADE_PREVENTION y)
-
-      # nRF54H20 uses SDFW-based counters.
-      # There is no need for a dedicated secure boot storage implementation.
-      if(NOT SB_CONFIG_SOC_SERIES_NRF54H)
-        set_config_bool(mcuboot CONFIG_SECURE_BOOT_STORAGE y)
-        set_config_bool(mcuboot CONFIG_SECURE_BOOT_CRYPTO y)
-      endif()
-    else()
-      set_config_bool(mcuboot CONFIG_MCUBOOT_HW_DOWNGRADE_PREVENTION n)
     endif()
 
     foreach(image ${updateable_images})
@@ -589,34 +621,36 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
       endif()
     endforeach()
 
-    if(NOT DEFINED mcuboot_BOARD AND DEFINED board_target_secure)
-      # MCUboot must run in secure mode
-      set_target_properties(mcuboot PROPERTIES BOARD ${board_target_secure})
-    endif()
-
-    if(SB_CONFIG_MCUBOOT_NRF53_MULTI_IMAGE_UPDATE)
-      set_config_bool(mcuboot CONFIG_NRF53_MULTI_IMAGE_UPDATE y)
-      set_config_bool(mcuboot CONFIG_BOOT_IMAGE_ACCESS_HOOKS y)
-      set_config_bool(mcuboot CONFIG_FLASH_SIMULATOR y)
-      set_config_bool(mcuboot CONFIG_FLASH_SIMULATOR_DOUBLE_WRITES y)
-      set_config_bool(mcuboot CONFIG_FLASH_SIMULATOR_STATS n)
-
-      if(NOT SB_CONFIG_MCUBOOT_MODE_OVERWRITE_ONLY)
-        set_config_bool(mcuboot CONFIG_USE_NRF53_MULTI_IMAGE_WITHOUT_UPGRADE_ONLY y)
+    if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+      if(NOT DEFINED mcuboot_BOARD AND DEFINED board_target_secure)
+        # MCUboot must run in secure mode
+        set_target_properties(mcuboot PROPERTIES BOARD ${board_target_secure})
       endif()
-    endif()
 
-    # Apply image compression support options
-    if(SB_CONFIG_MCUBOOT_COMPRESSED_IMAGE_SUPPORT)
-      set_config_bool(mcuboot CONFIG_NRF_COMPRESS y)
-      set_config_bool(mcuboot CONFIG_NRF_COMPRESS_DECOMPRESSION y)
-      set_config_bool(mcuboot CONFIG_NRF_COMPRESS_LZMA y)
-      set_config_bool(mcuboot CONFIG_NRF_COMPRESS_LZMA_VERSION_LZMA2 y)
-      set_config_bool(mcuboot CONFIG_NRF_COMPRESS_ARM_THUMB y)
-      set_config_bool(mcuboot CONFIG_NRF_COMPRESS_CLEANUP y)
-      set_config_bool(mcuboot CONFIG_BOOT_DECOMPRESSION y)
-    else()
-      set_config_bool(mcuboot CONFIG_BOOT_DECOMPRESSION n)
+      if(SB_CONFIG_MCUBOOT_NRF53_MULTI_IMAGE_UPDATE)
+        set_config_bool(mcuboot CONFIG_NRF53_MULTI_IMAGE_UPDATE y)
+        set_config_bool(mcuboot CONFIG_BOOT_IMAGE_ACCESS_HOOKS y)
+        set_config_bool(mcuboot CONFIG_FLASH_SIMULATOR y)
+        set_config_bool(mcuboot CONFIG_FLASH_SIMULATOR_DOUBLE_WRITES y)
+        set_config_bool(mcuboot CONFIG_FLASH_SIMULATOR_STATS n)
+
+        if(NOT SB_CONFIG_MCUBOOT_MODE_OVERWRITE_ONLY)
+          set_config_bool(mcuboot CONFIG_USE_NRF53_MULTI_IMAGE_WITHOUT_UPGRADE_ONLY y)
+        endif()
+      endif()
+
+      # Apply image compression support options
+      if(SB_CONFIG_MCUBOOT_COMPRESSED_IMAGE_SUPPORT)
+        set_config_bool(mcuboot CONFIG_NRF_COMPRESS y)
+        set_config_bool(mcuboot CONFIG_NRF_COMPRESS_DECOMPRESSION y)
+        set_config_bool(mcuboot CONFIG_NRF_COMPRESS_LZMA y)
+        set_config_bool(mcuboot CONFIG_NRF_COMPRESS_LZMA_VERSION_LZMA2 y)
+        set_config_bool(mcuboot CONFIG_NRF_COMPRESS_ARM_THUMB y)
+        set_config_bool(mcuboot CONFIG_NRF_COMPRESS_CLEANUP y)
+        set_config_bool(mcuboot CONFIG_BOOT_DECOMPRESSION y)
+      else()
+        set_config_bool(mcuboot CONFIG_BOOT_DECOMPRESSION n)
+      endif()
     endif()
 
     foreach(image ${updateable_images})
@@ -638,22 +672,27 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
       endif()
     endif()
 
-    if(SB_CONFIG_BOOTLOADER_MCUBOOT)
-      add_overlay_config(mcuboot ${ZEPHYR_NRF_MODULE_DIR}/subsys/bootloader/image/log_minimal.conf)
-      set_config_bool(mcuboot CONFIG_SECURE_BOOT y)
-      set_config_bool(mcuboot CONFIG_FW_INFO y)
+    if(SB_CONFIG_BOOTLOADER_MCUBOOT OR SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
+      if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+        add_overlay_config(mcuboot ${ZEPHYR_NRF_MODULE_DIR}/subsys/bootloader/image/log_minimal.conf)
+        set_config_bool(mcuboot CONFIG_SECURE_BOOT y)
+        set_config_bool(mcuboot CONFIG_FW_INFO y)
+      endif()
 
       # Discardable header is glued in front of image, not part of firmware image,
       # so there is no offset to jump to, as executable image starts at the partition
       # starting address.
       if(SB_CONFIG_SECURE_BOOT_MCUBOOT_DISCARDS_MCUBOOT_IMAGE_HEADER)
         set_config_int(b0 CONFIG_SB_IMAGE_BOOT_OFFSET 0)
-        set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_DISCARDS_HEADER_IN_SECONDARY_MCUBOOT y)
-        # No nice way to do this without changes to Zephyr ROM_START_OFFSET definitions.
-        # This is special case, as we have MCUboot as bootloader and at the same time
-        # we do not want the shifter binary, as we usually do with Zephyr builds for
-        # MCUboot, with space left for MCUboot image header.
-        set_config_int(mcuboot CONFIG_ROM_START_OFFSET 0)
+
+        if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+          set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_DISCARDS_HEADER_IN_SECONDARY_MCUBOOT y)
+          # No nice way to do this without changes to Zephyr ROM_START_OFFSET definitions.
+          # This is special case, as we have MCUboot as bootloader and at the same time
+          # we do not want the shifter binary, as we usually do with Zephyr builds for
+          # MCUboot, with space left for MCUboot image header.
+          set_config_int(mcuboot CONFIG_ROM_START_OFFSET 0)
+        endif()
       else()
         if(SB_CONFIG_SOC_SERIES_NRF53 OR SB_CONFIG_SOC_SERIES_NRF91)
           set_config_int(b0 CONFIG_SB_IMAGE_BOOT_OFFSET 0x200)
@@ -662,26 +701,29 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
         else()
           message(WARNING "Missing CONFIG_SB_IMAGE_BOOT_OFFSET setting for selected SoC")
         endif()
-        set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_DISCARDS_HEADER_IN_SECONDARY_MCUBOOT n)
+
+        if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+          set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_DISCARDS_HEADER_IN_SECONDARY_MCUBOOT n)
+        endif()
       endif()
 
-      if(SB_CONFIG_BOOT_SIGNATURE_TYPE_ECDSA_P256)
-        if(SB_CONFIG_BOOT_SHARED_CRYPTO_ECDSA_P256)
-          add_overlay_config(
-            mcuboot
-            ${ZEPHYR_MCUBOOT_MODULE_DIR}/boot/zephyr/external_crypto.conf
-            )
-        endif()
+      if(SB_CONFIG_BOOT_SIGNATURE_TYPE_ECDSA_P256 AND SB_CONFIG_BOOT_SHARED_CRYPTO_ECDSA_P256 AND SB_CONFIG_BOOTLOADER_MCUBOOT)
+        add_overlay_config(
+          mcuboot
+          ${ZEPHYR_MCUBOOT_MODULE_DIR}/boot/zephyr/external_crypto.conf
+        )
       endif()
 
       if((NOT SB_CONFIG_SECURE_BOOT_SIGNATURE_TYPE_ECDSA AND SB_CONFIG_BOOT_SIGNATURE_TYPE_ECDSA_P256) OR (SB_CONFIG_SECURE_BOOT_SIGNATURE_TYPE_ECDSA AND NOT SB_CONFIG_BOOT_SIGNATURE_TYPE_ECDSA_P256))
         message(WARNING "MCUboot and secure boot (application core) are enabled but MCUboot signing key type is not set to ECDSA-P256, this is a non-optimal configuration if sharing of crypto functions is needed from b0 to MCUboot")
       endif()
 
-      set(mcuboot_SIGNING_SCRIPT
-        "${ZEPHYR_NRF_MODULE_DIR}/cmake/sysbuild/image_signing_b0.cmake" CACHE INTERNAL
-        "b0 signing script" FORCE
-      )
+      if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+        set(mcuboot_SIGNING_SCRIPT
+          "${ZEPHYR_NRF_MODULE_DIR}/cmake/sysbuild/image_signing_b0.cmake" CACHE INTERNAL
+          "b0 signing script" FORCE
+        )
+      endif()
     else()
       set_config_bool(${DEFAULT_IMAGE} CONFIG_SECURE_BOOT y)
       set_config_bool(${DEFAULT_IMAGE} CONFIG_FW_INFO y)
@@ -706,7 +748,7 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
 
       if(SB_CONFIG_BOOTLOADER_MCUBOOT)
         set_config_bool(mcuboot CONFIG_SB_MONOTONIC_COUNTER_IS_ENABLED y)
-      else()
+      elseif(NOT SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
         set_config_bool(${DEFAULT_IMAGE} CONFIG_SB_MONOTONIC_COUNTER_IS_ENABLED y)
       endif()
 
@@ -718,7 +760,7 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
 
       if(SB_CONFIG_BOOTLOADER_MCUBOOT)
         set_config_bool(mcuboot CONFIG_SB_MONOTONIC_COUNTER_IS_ENABLED n)
-      else()
+      elseif(NOT SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
         set_config_bool(${DEFAULT_IMAGE} CONFIG_SB_MONOTONIC_COUNTER_IS_ENABLED n)
       endif()
 
@@ -762,7 +804,7 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
     endforeach()
   endif()
 
-  if(SB_CONFIG_MCUBOOT_BOOTCONF_LOCK_WRITES)
+  if(SB_CONFIG_MCUBOOT_BOOTCONF_LOCK_WRITES AND SB_CONFIG_BOOTLOADER_MCUBOOT)
     set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_BOOTCONF_LOCK_WRITES y)
 
     if(SB_CONFIG_MCUBOOT_MODE_FIRMWARE_UPDATER)
@@ -799,14 +841,16 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
       endif()
     endif()
 
-    if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+    if(SB_CONFIG_BOOTLOADER_MCUBOOT OR SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
       if(SB_CONFIG_NETCORE_APP_UPDATE)
-        set_config_bool(mcuboot CONFIG_PCD_APP y)
+        if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+          set_config_bool(mcuboot CONFIG_PCD_APP y)
 
-        add_overlay_dts(
-          mcuboot
-          ${ZEPHYR_NRF_MODULE_DIR}/modules/mcuboot/flash_sim_mcuboot.overlay
-        )
+          add_overlay_dts(
+            mcuboot
+            ${ZEPHYR_NRF_MODULE_DIR}/modules/mcuboot/flash_sim_mcuboot.overlay
+          )
+        endif()
 
         if(SB_CONFIG_BOARD_IS_NON_SECURE)
           add_overlay_dts(
@@ -819,7 +863,7 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
             ${ZEPHYR_NRF_MODULE_DIR}/modules/mcuboot/flash_sim.overlay
           )
         endif()
-      else()
+      elseif(SB_CONFIG_BOOTLOADER_MCUBOOT)
         set_config_bool(mcuboot CONFIG_PCD_APP n)
       endif()
     endif()
@@ -930,7 +974,9 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
         set_config_bool(b0 CONFIG_CRACEN_LOAD_MICROCODE n)
       endif()
 
-      set_config_bool(mcuboot CONFIG_CRACEN_LOAD_MICROCODE y)
+      if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+        set_config_bool(mcuboot CONFIG_CRACEN_LOAD_MICROCODE y)
+      endif()
     endif()
 
     set_config_bool(${DEFAULT_IMAGE} CONFIG_CRACEN_LOAD_MICROCODE n)
@@ -976,8 +1022,11 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_pre_cmake)
   if(SB_CONFIG_NCS_MCUBOOT_MPCCONF_STATIC_WRITE_PROTECTION)
     set_config_bool(uicr CONFIG_GEN_UICR_MPCCONF y)
     set_config_bool(uicr CONFIG_GEN_UICR_POLICY_MPCCONF_STAGE_INIT y)
-    set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_MPCCONF_STATIC_WRITE_PROTECTION y)
-    set_config_bool(mcuboot CONFIG_NRF_MPCCONF_API_IN_RAM y)
+
+    if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+      set_config_bool(mcuboot CONFIG_NCS_MCUBOOT_MPCCONF_STATIC_WRITE_PROTECTION y)
+      set_config_bool(mcuboot CONFIG_NRF_MPCCONF_API_IN_RAM y)
+    endif()
   endif()
 
   if(SB_CONFIG_CRACEN_KMU_INVALIDATE_PROTECTED_RAM_SLOTS)
@@ -1008,7 +1057,7 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_post_image_cmake)
   )
     forward_bl_storage_addr(${DEFAULT_IMAGE})
 
-    if(NOT SB_CONFIG_BOOTLOADER_MCUBOOT)
+    if(NOT SB_CONFIG_BOOTLOADER_MCUBOOT AND NOT SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
       forward_bl_storage_addr(${DEFAULT_IMAGE}_s1_variant)
     endif()
   endif()
@@ -1063,7 +1112,7 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_post_cmake)
     include(${ZEPHYR_NRF_MODULE_DIR}/cmake/sysbuild/image_signing_installer.cmake)
   endif()
 
-  if(SB_CONFIG_BOOTLOADER_MCUBOOT AND SB_CONFIG_MCUBOOT_MANIFEST_UPDATES)
+  if((SB_CONFIG_BOOTLOADER_MCUBOOT OR SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT) AND SB_CONFIG_MCUBOOT_MANIFEST_UPDATES)
     include(${ZEPHYR_NRF_MODULE_DIR}/cmake/sysbuild/mcuboot_manifest.cmake)
   endif()
 
@@ -1073,7 +1122,7 @@ function(${SYSBUILD_CURRENT_MODULE_NAME}_post_cmake)
   endif()
 
   if(SB_CONFIG_DFU_ZIP)
-    if(SB_CONFIG_BOOTLOADER_MCUBOOT)
+    if(SB_CONFIG_BOOTLOADER_MCUBOOT OR SB_CONFIG_BOOTLOADER_PREFLASHED_MCUBOOT)
       include(${ZEPHYR_NRF_MODULE_DIR}/cmake/sysbuild/zip.cmake)
     else()
       include(${ZEPHYR_NRF_MODULE_DIR}/cmake/sysbuild/b0_packaging.cmake)

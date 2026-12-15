@@ -4,17 +4,45 @@
 
 if BOARD_NRF54LM20DONGLE_NRF54LM20B_CPUAPP
 
+config SUPPORT_BOOTLOADER_MCUBOOT_ZEPHYR_PREFLASHED
+        bool
+        default y
+
 choice BOOTLOADER
-	default BOOTLOADER_MCUBOOT
+#        prompt "Bootloader support"
+        default BOOTLOADER_PREFLASHED_MCUBOOT
+
+config BOOTLOADER_PREFLASHED_MCUBOOT
+        bool "MCUboot (Pre-flashed)"
+        depends on SUPPORT_BOOTLOADER_MCUBOOT_ZEPHYR_PREFLASHED
+        help
+          Build image for booting through MCUboot but do not build MCUboot. This mode is intended for devices that ship with a bootloader without SWD access to allow loading of images to the device.
+
 endchoice
 
 choice MCUBOOT_MODE
-	default MCUBOOT_MODE_FIRMWARE_UPDATER
+#        prompt "Mode of operation"
+        default MCUBOOT_MODE_SINGLE_APP
+	depends on BOOTLOADER_PREFLASHED_MCUBOOT
+
+config MCUBOOT_MODE_SINGLE_APP
+        bool "Single slot"
+        help
+          MCUboot will only boot slot0_partition placed application and does not care about other
+          slots. In this mode application is not able to DFU its own update to secondary slot and
+          all updates need to be performed using MCUboot serial recovery.
+
+endchoice
+   
+choice BOOT_SIGNATURE_TYPE
+        prompt "Signature type"
+        default BOOT_SIGNATURE_TYPE_NONE
+	depends on BOOTLOADER_PREFLASHED_MCUBOOT
 endchoice
 
-choice FIRMWARE_LOADER
-	default FIRMWARE_LOADER_IMAGE_USB_MCUMGR
-endchoice
+config BOOT_SIGNATURE_KEY_FILE
+	prompt "Signing PEM key file(s) (or comma-separated list)"
+	depends on BOOTLOADER_PREFLASHED_MCUBOOT && !BOOT_SIGNATURE_TYPE_NONE
 
 configdefault MCUBOOT_SIGNATURE_USING_KMU
 	default y
